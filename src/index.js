@@ -32,6 +32,7 @@ import fastifyStatic from '@fastify/static'
 import fastifyView from '@fastify/view'
 import ejs from 'ejs'
 import cors from '@fastify/cors'
+import rateLimit from '@fastify/rate-limit'
 import PgObject from 'pgobject';
 import { Pool, types } from 'pg'
 import { fileURLToPath } from 'url'
@@ -56,6 +57,19 @@ fastify.register(fastifyMultipart, {
   limits: {
     fileSize: 5 * 1024 * 1024 // 5 МБ
   }
+})
+
+// Ограничение частоты по IP — только для маршрутов с config.rateLimit (вход,
+// регистрация, сброс пароля, загрузка анализов, поиск по штрихкоду). IP —
+// из X-Forwarded-For от nginx (trustProxy). Счётчики в памяти процесса.
+await fastify.register(rateLimit, {
+  global: false,
+  errorResponseBuilder: (request, context) => ({
+    statusCode: 429,
+    error: 'Too many requests, please try again later',
+    code: 'TOO_MANY_REQUESTS',
+    retryAfter: Math.ceil(context.ttl / 1000)
+  })
 })
 
 await fastify.register(cors, {
@@ -140,7 +154,10 @@ function connectToDatabase() {
 const start = async () => {
   try {
     connectToDatabase();
-    await fastify.listen({ port: process.env.FASTIFY_PORT, host: '0.0.0.0' })
+    // FASTIFY_HOST=127.0.0.1 — принимать запросы только от nginx на этом же
+    // сервере: иначе в обход nginx можно подделать X-Forwarded-For и обойти
+    // ограничения частоты по IP.
+    await fastify.listen({ port: process.env.FASTIFY_PORT, host: process.env.FASTIFY_HOST || '0.0.0.0' })
     console.log(`Server is running on http://localhost:${process.env.FASTIFY_PORT}`)
   } catch (err) {
     fastify.log.error(err)

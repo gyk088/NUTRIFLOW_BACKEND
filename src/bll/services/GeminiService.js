@@ -71,6 +71,10 @@ function buildPrompt(languageName) {
    Это общая справочная информация, а не диагноз: не ставь диагнозов, не назначай лечение и дозировки, не пугай — тон спокойный и поддерживающий. Каждое поле — не длиннее 2–3 предложений.`;
 }
 
+// Обычный ответ — 2–8 тыс. токенов; потолок ограничивает цену разбора даже
+// если модель «зациклится» (при достижении ответ обрезается → ошибка разбора).
+const MAX_OUTPUT_TOKENS = 32768;
+
 export default class GeminiService {
   static async parseLabReport(buffer, mimeType, languageName = 'русский') {
     const ai = getClient();
@@ -86,18 +90,29 @@ export default class GeminiService {
       ],
       config: {
         responseMimeType: 'application/json',
-        responseSchema: RESULT_SCHEMA
+        responseSchema: RESULT_SCHEMA,
+        // Потолок цены одного разбора: выход (вместе с «размышлениями»
+        // модели) оплачивается дороже всего. Обычный ответ — 2–8 тыс. токенов.
+        maxOutputTokens: MAX_OUTPUT_TOKENS
       }
     });
 
+    // Текст ответа не логируем: это расшифровка медицинских анализов.
+    const meta = response.usageMetadata || {};
+    const usage = {
+      model: response.modelVersion || model,
+      inputTokens: meta.promptTokenCount ?? null,
+      outputTokens: (meta.candidatesTokenCount ?? 0) + (meta.thoughtsTokenCount ?? 0),
+      thinkingTokens: meta.thoughtsTokenCount ?? null
+    };
+
     const text = response.text;
-    console.log('Gemini response text:', text);
-    if (!text) throw new Error('Gemini returned an empty response');
+    if (!text) throw Object.assign(new Error('Gemini returned an empty response'), { usage });
 
     try {
-      return JSON.parse(text);
+      return { result: JSON.parse(text), usage };
     } catch {
-      throw new Error('Gemini returned invalid JSON');
+      throw Object.assign(new Error('Gemini returned invalid JSON'), { usage });
     }
   }
 }

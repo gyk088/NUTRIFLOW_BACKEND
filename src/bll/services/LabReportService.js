@@ -5,6 +5,8 @@ import LabResultModel from '../models/LabResultModel.js';
 import GeminiService from './GeminiService.js';
 import LanguageModel from '../models/LanguageModel.js';
 import { saveUploadedFile, FILES_DIR } from '../utils/files.js';
+import LabQuotaService from './LabQuotaService.js';
+import { PDFDocument } from 'pdf-lib';
 
 const ALLOWED_MIME_TO_EXT = {
   'image/jpeg': '.jpg',
@@ -12,6 +14,34 @@ const ALLOWED_MIME_TO_EXT = {
   'image/webp': '.webp',
   'application/pdf': '.pdf'
 };
+
+// Gemini берёт деньги за каждую страницу PDF: в 5 МБ влезают сотни страниц,
+// а бланк анализов — обычно 1–5.
+const MAX_PDF_PAGES = Number(process.env.LAB_MAX_PDF_PAGES) || 10;
+
+export class LabFileError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function assertPdfSize(buffer) {
+  let pages;
+  try {
+    const pdf = await PDFDocument.load(buffer, { ignoreEncryption: true, updateMetadata: false });
+    pages = pdf.getPageCount();
+  } catch {
+    throw new LabFileError('PDF_UNREADABLE', 'The PDF file could not be read');
+  }
+  if (pages > MAX_PDF_PAGES) {
+    throw new LabFileError('PDF_TOO_MANY_PAGES', `PDF must have at most ${MAX_PDF_PAGES} pages (this one has ${pages})`);
+  }
+}
+
+async function removeFile(filename) {
+  await unlink(path.join(FILES_DIR, filename)).catch(() => {});
+}
 
 // Gemini иногда возвращает нестрогий ISO ("2024-05-12T00:00:00") или мусор —
 // сохраняем только валидную дату, иначе оставляем null (не гадаем).
@@ -35,13 +65,26 @@ export default class LabReportService {
       throw error;
     }
 
+    // Лимиты — до обращения к Gemini (см. LabQuotaService). Отказ — файл не храним.
+    let analysis;
+    try {
+      if (saved.mimetype === 'application/pdf') await assertPdfSize(saved.buffer);
+      analysis = await LabQuotaService.reserve(userId);
+    } catch (error) {
+      await removeFile(saved.filename);
+      throw error;
+    }
+
     const report = new LabReportModel({ user_id: userId, file_url: saved.filename, status: 'processing' });
     await report.save();
     console.log(`Saved lab report ${report.f.id} for user ${userId}, file: ${saved.filename}`);
 
+    let usage = null;
     try {
       const language = (lang && (await LanguageModel.getByCode(lang))) || (await LanguageModel.getDefault());
-      const parsed = await GeminiService.parseLabReport(saved.buffer, saved.mimetype, language?.f.name);
+      const response = await GeminiService.parseLabReport(saved.buffer, saved.mimetype, language?.f.name);
+      usage = response.usage;
+      const parsed = response.result;
 
       report.f.lab_name = parsed.lab_name || null;
       report.f.taken_at = toDateOrNull(parsed.taken_at);
@@ -65,13 +108,18 @@ export default class LabReportService {
         high_effects: result.high_effects || null,
         food_sources: JSON.stringify(Array.isArray(result.food_sources) ? result.food_sources : [])
       })));
+      await LabQuotaService.finish(analysis, { status: 'done', reportId: report.f.id, usage });
     } catch (error) {
       // Отчёт с оригиналом файла остаётся в базе даже при неудаче — чтобы не
       // заставлять пользователя перезагружать файл, если захотим когда-нибудь
-      // добавить ручной повторный разбор.
+      // добавить ручной повторный разбор. Неудачный разбор лимит подписки не
+      // занимает (но считается в попытках за сутки).
       report.f.status = 'failed';
       report.f.error_message = error.message;
       await report.save();
+      await LabQuotaService.finish(analysis, {
+        status: 'failed', reportId: report.f.id, usage: usage || error.usage, errorMessage: error.message
+      });
     }
 
     return LabReportService.getFullById(report.f.id, userId);
