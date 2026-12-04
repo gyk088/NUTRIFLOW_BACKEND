@@ -4,6 +4,7 @@ import authRoutes from './routes/v1/auth/index.js'
 // Для мобильного приложения — только чтение каталогов + свой профиль (auth()).
 import appUserRoutes from './routes/v1/app/users/index.js'
 import appIngredientRoutes from './routes/v1/app/ingredients/index.js'
+import appProductRoutes from './routes/v1/app/products/index.js'
 import appRecipeRoutes from './routes/v1/app/recipes/index.js'
 import appArticleRoutes from './routes/v1/app/articles/index.js'
 import appLabReportRoutes from './routes/v1/app/labReports/index.js'
@@ -17,6 +18,7 @@ import appFileRoutes from './routes/v1/app/files/index.js'
 // Для админ-панели — запись контента + управление пользователями (admin+/super_admin).
 import adminUserRoutes from './routes/v1/admin/users/index.js'
 import adminIngredientRoutes from './routes/v1/admin/ingredients/index.js'
+import adminProductRoutes from './routes/v1/admin/products/index.js'
 import adminRecipeRoutes from './routes/v1/admin/recipes/index.js'
 import adminArticleRoutes from './routes/v1/admin/articles/index.js'
 import adminTagRoutes from './routes/v1/admin/tags/index.js'
@@ -85,6 +87,7 @@ fastify.register(authRoutes, { prefix: '/api/v1/auth' })
 fastify.register(appUserRoutes, { prefix: '/api/v1/app/users' })
 fastify.register(appUserDataRoutes, { prefix: '/api/v1/app/user-data' })
 fastify.register(appIngredientRoutes, { prefix: '/api/v1/app/ingredients' })
+fastify.register(appProductRoutes, { prefix: '/api/v1/app/products' })
 fastify.register(appRecipeRoutes, { prefix: '/api/v1/app/recipes' })
 fastify.register(appArticleRoutes, { prefix: '/api/v1/app/articles' })
 fastify.register(appLabReportRoutes, { prefix: '/api/v1/app/lab-reports' })
@@ -97,6 +100,7 @@ fastify.register(appFileRoutes, { prefix: '/api/v1/app/files' })
 
 fastify.register(adminUserRoutes, { prefix: '/api/v1/admin/users' })
 fastify.register(adminIngredientRoutes, { prefix: '/api/v1/admin/ingredients' })
+fastify.register(adminProductRoutes, { prefix: '/api/v1/admin/products' })
 fastify.register(adminRecipeRoutes, { prefix: '/api/v1/admin/recipes' })
 fastify.register(adminArticleRoutes, { prefix: '/api/v1/admin/articles' })
 fastify.register(adminTagRoutes, { prefix: '/api/v1/admin/tags' })

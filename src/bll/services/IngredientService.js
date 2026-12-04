@@ -11,8 +11,10 @@ import { NUTRIENT_FIELDS, stripNutrients } from '../utils/nutrients.js';
 import { DICTIONARIES, MEASURE_UNITS, UNIT_TO_GRAMS } from '../utils/const.js';
 import { isVisibleTo, assertOwnPrivate, NotFoundError, loadAuthors, loadAuthor, toNonNegativeNumber } from '../utils/ownership.js';
 import { groupBy } from '../utils/helpers.js';
+import { normalizeOptionalBarcode } from '../utils/barcode.js';
 
 const UPDATABLE_FIELDS = ['image_url', 'grams_per_unit', 'default_unit', ...NUTRIENT_FIELDS];
+const KINDS = ['basic', 'product'];
 
 // Сколько личных ингредиентов может завести один пользователь приложения.
 const MAX_USER_INGREDIENTS = 1000;
@@ -35,6 +37,19 @@ function pickFields(data) {
   for (const key of UPDATABLE_FIELDS) {
     if (data[key] !== undefined) picked[key] = data[key];
   }
+  // штрихкод: пусто → null, иначе нормализованный код (400 на неверный)
+  if (data.barcode !== undefined) picked.barcode = normalizeOptionalBarcode(data.barcode);
+  return picked;
+}
+
+// Из админки kind задаётся явно (товар можно оставить и в каталоге); при
+// создании без kind запись со штрихкодом становится товаром.
+function pickAdminFields(data) {
+  const picked = pickFields(data);
+  if (data.kind !== undefined) {
+    if (!KINDS.includes(data.kind)) throw new Error(`kind must be one of: ${KINDS.join(', ')}`);
+    picked.kind = data.kind;
+  }
   return picked;
 }
 
@@ -56,6 +71,9 @@ function sanitizeUserFields(data) {
     }
     picked.grams_per_unit = clean;
   }
+  // свой ингредиент со штрихкодом — товар: после публикации админом он
+  // находится по штрихкоду у всех, но в общий каталог не попадает
+  if (picked.barcode !== undefined) picked.kind = picked.barcode ? 'product' : 'basic';
   return picked;
 }
 
@@ -96,14 +114,15 @@ export default class IngredientService {
   // userId — ингредиент создаёт пользователь приложения: он личный (is_public=false),
   // пока админ не добавит его в общий каталог.
   static async create(languageCode, name, data, tagIds = [], description, { userId = null } = {}) {
-    const fields = userId ? sanitizeUserFields(data) : pickFields(data);
+    const fields = userId ? sanitizeUserFields(data) : pickAdminFields(data);
     validateUnit(fields.default_unit, fields.grams_per_unit);
+    if (fields.kind === undefined) fields.kind = fields.barcode ? 'product' : 'basic';
 
     if (userId) {
       name = validateName(name);
       const own = await IngredientModel.getByUserId(userId);
       if (own.length >= MAX_USER_INGREDIENTS) throw new Error(`At most ${MAX_USER_INGREDIENTS} own ingredients`);
-      Object.assign(fields, { user_id: userId, is_public: false });
+      Object.assign(fields, { user_id: userId, is_public: false, source: 'user' });
     }
 
     const ingredient = new IngredientModel(fields);
@@ -229,7 +248,7 @@ export default class IngredientService {
   static async update(id, updates, tagIds) {
     const ingredient = await IngredientService.getById(id);
 
-    Object.assign(ingredient.f, pickFields(updates));
+    Object.assign(ingredient.f, pickAdminFields(updates));
     validateUnit(ingredient.f.default_unit, ingredient.f.grams_per_unit);
     await ingredient.save();
 

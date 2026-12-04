@@ -7,7 +7,7 @@ import IngredientTranslationModel from '../models/IngredientTranslationModel.js'
 // для импорта. При совпадении названий у нескольких ингредиентов (редкий
 // случай) побеждает первый — это ограничение подхода "искать по имени".
 export async function loadDefaultLangIngredientIndex(defaultLangCode) {
-  const ingredients = await IngredientModel.getAll();
+  const ingredients = await IngredientModel.getAllPublic();
   const translations = await IngredientTranslationModel.getByIngredientIds(ingredients.map(i => i.f.id));
 
   const nameByIngredient = new Map();
